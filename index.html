@@ -1,0 +1,351 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>영상 지도</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#fff;--ink:#14171a;--muted:#5d6670;--line:#e3e6ea;--soft:#f4f5f7;--red:#e62117;--red2:#b5160f;--pick:#1a73e8}
+@media (prefers-color-scheme:dark){:root{--bg:#121416;--ink:#eef0f2;--muted:#9aa3ad;--line:#2b2f34;--soft:#1b1e22}}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.5 "Noto Sans KR",system-ui,sans-serif;display:grid;grid-template-rows:auto 1fr}
+header{display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid var(--line)}
+header h1{font-size:20px;margin:0;font-weight:800;letter-spacing:-.02em;display:flex;align-items:center;gap:8px}
+.logo{width:28px;height:20px;background:var(--red);border-radius:6px;display:grid;place-items:center}
+.logo:after{content:"";border-left:8px solid #fff;border-top:5px solid transparent;border-bottom:5px solid transparent;margin-left:2px}
+header .mode{margin-left:auto;font-size:13px;color:var(--muted);white-space:nowrap}
+main{display:grid;grid-template-columns:380px 1fr;min-height:0}
+aside{border-right:1px solid var(--line);overflow-y:auto;display:flex;flex-direction:column}
+#map{position:relative;min-height:400px;height:calc(100vh - 57px);background:var(--soft)}
+.map-msg[hidden]{display:none}
+.map-msg{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;color:var(--muted);font-size:14px;z-index:500}
+section{padding:16px;border-bottom:1px solid var(--line)}
+h2{font-size:16px;margin:0 0 10px;font-weight:700}
+label{display:block;font-size:13px;color:var(--muted);margin:10px 0 4px}
+input,textarea{width:100%;font:inherit;font-size:16px;padding:9px 11px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
+input:focus,textarea:focus{outline:2px solid var(--pick);outline-offset:-1px}
+.coord{display:flex;gap:8px;align-items:center;padding:9px 11px;border-radius:8px;background:var(--soft);font-size:14px}
+.coord.set{background:color-mix(in srgb,var(--pick) 12%,var(--bg));color:var(--pick);font-weight:500}
+.dot{width:10px;height:10px;border-radius:50%;background:currentColor;flex:none}
+button{font:inherit;font-weight:600;border:0;border-radius:8px;padding:10px 14px;cursor:pointer}
+.primary{background:var(--red);color:#fff;width:100%;margin-top:14px}
+.primary:hover{background:var(--red2)}
+.ghost{background:var(--soft);color:var(--ink);font-size:13px;padding:7px 10px}
+.row{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.err{color:var(--red);font-size:13px;margin-top:8px;min-height:1em}
+.hint{font-size:13px;color:var(--muted);margin:6px 0 0}
+#search{margin-bottom:10px}
+ul{list-style:none;margin:0;padding:0}
+li.item{display:grid;grid-template-columns:96px 1fr auto;gap:10px;align-items:center;padding:8px;border-radius:10px;cursor:pointer}
+li.item:hover,li.item.on{background:var(--soft)}
+li.item img{width:96px;aspect-ratio:16/9;object-fit:cover;border-radius:6px;background:var(--line)}
+.t{font-weight:600;font-size:14px;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.m{font-size:12px;color:var(--muted)}
+.del{background:none;color:var(--muted);padding:6px;font-size:18px;line-height:1}
+.del:hover{color:var(--red)}
+.empty{color:var(--muted);font-size:14px;padding:8px}
+details summary{cursor:pointer;font-weight:700}
+#player{position:fixed;inset:0;background:rgba(0,0,0,.6);display:grid;place-items:center;padding:16px;z-index:2000}
+#player[hidden]{display:none}
+.card{background:var(--bg);border-radius:14px;width:min(860px,100%);overflow:hidden;box-shadow:0 10px 40px rgba(0,0,0,.35)}
+.vid{aspect-ratio:16/9;background:#000}
+.vid iframe{width:100%;height:100%;border:0;display:block}
+.cap{display:flex;gap:12px;align-items:flex-start;padding:14px 16px}
+.cap h3{margin:0;font-size:18px;line-height:1.35}
+.cap .close{margin-left:auto}
+.cap a{color:var(--pick);font-size:13px}
+.pin-pop{font:14px/1.4 "Noto Sans KR",system-ui,sans-serif;width:200px;cursor:pointer}
+.pin-pop img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:6px;display:block;margin-bottom:6px}
+.pin-pop b{display:block}
+.pin-pop span{color:var(--red);font-size:12px;font-weight:600}
+@media(max-width:760px){main{grid-template-columns:1fr;grid-template-rows:50vh auto}#map{order:-1;height:50vh;min-height:300px}aside{border-right:0;overflow:visible}body{display:block}html,body{height:auto}}
+</style>
+</head>
+<body>
+<header>
+  <h1><span class="logo"></span>영상 지도</h1>
+  <span class="mode" id="mode">지도 불러오는 중…</span><button class="ghost" id="toFree" type="button" hidden>무료 지도로 보기</button>
+</header>
+<main>
+  <aside>
+    <section>
+      <h2>영상 등록</h2>
+      <p class="hint" style="margin:0 0 6px">지도에서 촬영 위치를 클릭한 뒤 영상 주소를 입력하세요.</p>
+      <form id="form" autocomplete="off">
+        <label>촬영 위치</label>
+        <div class="coord" id="coord"><span class="dot"></span><span id="coordText">지도를 클릭해 위치를 고르세요</span></div>
+        <label for="url">유튜브 영상 주소</label>
+        <input id="url" placeholder="https://www.youtube.com/watch?v=…" inputmode="url">
+        <label for="title">제목</label>
+        <input id="title" placeholder="예: 해운대 해변 산책 4K">
+        <label for="place">장소 이름 (선택)</label>
+        <input id="place" placeholder="예: 부산 해운대">
+        <div class="err" id="err"></div>
+        <button class="primary" type="submit">지도에 등록</button>
+      </form>
+    </section>
+    <section style="flex:1">
+      <h2>등록된 영상 <span class="m" id="count"></span></h2>
+      <input id="search" placeholder="제목·장소 검색">
+      <ul id="list"></ul>
+    </section>
+    <section>
+      <details>
+        <summary>설정 · 데이터</summary>
+        <label for="key">Google Maps API 키 (선택 사항)</label>
+        <input id="key" placeholder="AIza…">
+        <p class="hint">키를 넣으면 구글맵으로 표시됩니다. 비워두면 기본 지도(OpenStreetMap)로 동작합니다.</p>
+        <div class="row">
+          <button class="ghost" id="saveKey" type="button">키 저장 후 새로고침</button>
+          <button class="ghost" id="clearKey" type="button">키 지우기</button>
+        </div>
+        <div class="row">
+          <button class="ghost" id="export" type="button">JSON 내보내기</button>
+          <label class="ghost" style="margin:0;cursor:pointer;color:var(--ink);font-weight:600">JSON 가져오기<input type="file" id="import" accept="application/json" hidden></label>
+          <button class="ghost" id="reset" type="button">샘플로 초기화</button>
+        </div>
+        <p class="hint">프로토타입이라 등록한 영상은 이 브라우저에 저장됩니다.</p>
+      </details>
+    </section>
+  </aside>
+  <div id="map"><div class="map-msg" id="mapMsg">지도 불러오는 중…</div></div>
+</main>
+
+<div id="player" hidden>
+  <div class="card" role="dialog" aria-modal="true">
+    <div class="vid" id="vid"></div>
+    <div class="cap">
+      <div><h3 id="pTitle"></h3><div class="m" id="pMeta"></div><a id="pLink" target="_blank" rel="noopener">유튜브에서 열기</a></div>
+      <button class="ghost close" id="pClose" type="button">닫기</button>
+    </div>
+  </div>
+</div>
+
+<script>
+{
+const STORE = 'ytmap.videos.v1', KEYSTORE = 'ytmap.gmapsKey.v2';
+// 예전 버전에서 저장된 키는 지도를 막을 수 있어 지움: 이제 기본은 무료 지도, 구글맵은 설정에서 키를 새로 저장할 때만
+try { localStorage.removeItem('ytmap.gmapsKey') } catch (e) {}
+const KOREA = {lat: 36.4, lng: 127.9};
+// 샘플 데이터: 영상은 예시용이며 실제 촬영지와 다를 수 있습니다.
+const SAMPLES = [
+  {title: '강남스타일 (샘플)', place: '서울 강남역', lat: 37.4979, lng: 127.0276, yt: '9bZkp7q19f0'},
+  {title: '샘플 영상 · 경복궁', place: '서울 경복궁', lat: 37.5796, lng: 126.9770, yt: 'gdZLi9oWNZg'},
+  {title: '샘플 영상 · 해운대', place: '부산 해운대 해수욕장', lat: 35.1587, lng: 129.1604, yt: 'IHNzOHi8sJs'},
+  {title: '샘플 영상 · 성산일출봉', place: '제주 성산일출봉', lat: 33.4590, lng: 126.9425, yt: 'ePpPVE-GGJw'},
+  {title: '샘플 영상 · 전주 한옥마을', place: '전주 한옥마을', lat: 35.8151, lng: 127.1530, yt: '9bZkp7q19f0'}
+].map((s, i) => ({...s, id: 's' + i, created: Date.now() - i * 864e5}));
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const thumb = yt => `https://i.ytimg.com/vi/${yt}/mqdefault.jpg`;
+const ls = {get(k){try{return localStorage.getItem(k)}catch(e){return null}}, set(k,v){try{localStorage.setItem(k,v)}catch(e){}}, del(k){try{localStorage.removeItem(k)}catch(e){}}};
+
+function parseYouTube(u) {
+  u = (u || '').trim();
+  if (/^[A-Za-z0-9_-]{11}$/.test(u)) return u;
+  try {
+    const url = new URL(u);
+    const h = url.hostname.replace(/^www\.|^m\./, '');
+    if (h === 'youtu.be') return url.pathname.slice(1, 12);
+    if (h.endsWith('youtube.com') || h === 'youtube-nocookie.com') {
+      if (url.searchParams.get('v')) return url.searchParams.get('v').slice(0, 11);
+      const m = url.pathname.match(/\/(embed|shorts|live|v)\/([A-Za-z0-9_-]{11})/);
+      if (m) return m[2];
+    }
+  } catch (e) {}
+  return null;
+}
+
+let videos;
+try { videos = JSON.parse(ls.get(STORE)) } catch (e) {}
+if (!Array.isArray(videos)) videos = SAMPLES.slice();
+const save = () => ls.set(STORE, JSON.stringify(videos));
+
+let pick = null, activeId = null, map = null;
+
+// ---- 지도 어댑터: Google Maps 또는 Leaflet(OSM) ----
+function popupHTML(v) {
+  return `<div class="pin-pop" data-open="${esc(v.id)}"><img src="${thumb(esc(v.yt))}" alt=""><b>${esc(v.title)}</b><span>▶ 영상 보기</span></div>`;
+}
+function googleAdapter() {
+  const g = google.maps;
+  const m = new g.Map($('map'), {center: KOREA, zoom: 7, mapTypeControl: false, streetViewControl: false, clickableIcons: false});
+  const info = new g.InfoWindow();
+  let markers = [], pickMarker = null;
+  const redPin = {path: 'M12 0C6 0 1.5 4.5 1.5 10.3 1.5 18 12 30 12 30s10.5-12 10.5-19.7C22.5 4.5 18 0 12 0z', fillColor: '#e62117', fillOpacity: 1, strokeColor: '#fff', strokeWeight: 2, anchor: new g.Point(12, 30), scale: 1.1};
+  return {
+    name: 'Google 지도',
+    onClick(cb) { m.addListener('click', e => cb(e.latLng.lat(), e.latLng.lng())) },
+    setMarkers(list) {
+      markers.forEach(x => x.setMap(null));
+      markers = list.map(v => {
+        const mk = new g.Marker({position: {lat: v.lat, lng: v.lng}, map: m, title: v.title, icon: redPin});
+        mk.addListener('click', () => { info.setContent(popupHTML(v)); info.open({map: m, anchor: mk}); });
+        mk._id = v.id; return mk;
+      });
+    },
+    focus(v) { m.panTo({lat: v.lat, lng: v.lng}); if (m.getZoom() < 12) m.setZoom(13); const mk = markers.find(x => x._id === v.id); if (mk) { info.setContent(popupHTML(v)); info.open({map: m, anchor: mk}); } },
+    setPick(p) {
+      if (pickMarker) pickMarker.setMap(null);
+      pickMarker = p ? new g.Marker({position: p, map: m, icon: {path: g.SymbolPath.CIRCLE, scale: 8, fillColor: '#1a73e8', fillOpacity: 1, strokeColor: '#fff', strokeWeight: 3}}) : null;
+    },
+    fit(list) { if (!list.length) return; const b = new g.LatLngBounds(); list.forEach(v => b.extend({lat: v.lat, lng: v.lng})); m.fitBounds(b, 60); }
+  };
+}
+function leafletAdapter() {
+  const m = L.map('map').setView([KOREA.lat, KOREA.lng], 7);
+  // CARTO 타일: 파일로 직접 열어도(file://) 차단되지 않음. 실패하면 OSM으로 전환.
+  let tiles = L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {maxZoom: 19, subdomains: 'abcd', attribution: '&copy; OpenStreetMap &copy; CARTO'}).addTo(m), tileErr = 0;
+  tiles.on('tileerror', () => { if (++tileErr === 4) { m.removeLayer(tiles); L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom: 19, attribution: '&copy; OpenStreetMap'}).addTo(m); } });
+  setTimeout(() => m.invalidateSize(), 0);
+  window.addEventListener('resize', () => m.invalidateSize());
+  const icon = L.divIcon({className: '', iconSize: [26, 34], iconAnchor: [13, 34], popupAnchor: [0, -30],
+    html: '<svg width="26" height="34" viewBox="0 0 24 31"><path d="M12 1C6 1 1.5 5.5 1.5 11.3 1.5 19 12 30 12 30s10.5-11 10.5-18.7C22.5 5.5 18 1 12 1z" fill="#e62117" stroke="#fff" stroke-width="2"/><path d="M9.5 7.5v7.5l6-3.75z" fill="#fff"/></svg>'});
+  let layer = L.layerGroup().addTo(m), pickMarker = null, byId = {};
+  return {
+    name: '기본 지도 (OpenStreetMap)',
+    onClick(cb) { m.on('click', e => cb(e.latlng.lat, e.latlng.lng)) },
+    setMarkers(list) {
+      layer.clearLayers(); byId = {};
+      list.forEach(v => { byId[v.id] = L.marker([v.lat, v.lng], {icon, title: v.title}).bindPopup(popupHTML(v)).addTo(layer); });
+    },
+    focus(v) { m.setView([v.lat, v.lng], Math.max(m.getZoom(), 13)); byId[v.id] && byId[v.id].openPopup(); },
+    setPick(p) {
+      if (pickMarker) { m.removeLayer(pickMarker); pickMarker = null; }
+      if (p) pickMarker = L.circleMarker([p.lat, p.lng], {radius: 9, color: '#fff', weight: 3, fillColor: '#1a73e8', fillOpacity: 1}).addTo(m);
+    },
+    fit(list) { if (list.length) m.fitBounds(list.map(v => [v.lat, v.lng]), {padding: [40, 40]}); }
+  };
+}
+
+// 팝업 안 '영상 보기' 클릭 → 플레이어
+document.addEventListener('click', e => { const el = e.target.closest('[data-open]'); if (el) openPlayer(el.dataset.open); });
+
+function openPlayer(id) {
+  const v = videos.find(x => x.id === id); if (!v) return;
+  activeId = id; renderList();
+  $('vid').innerHTML = `<iframe src="https://www.youtube.com/embed/${esc(v.yt)}?autoplay=1&rel=0" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>`;
+  $('pTitle').textContent = v.title;
+  $('pMeta').textContent = `${v.place ? v.place + ' · ' : ''}${v.lat.toFixed(5)}, ${v.lng.toFixed(5)}`;
+  $('pLink').href = 'https://www.youtube.com/watch?v=' + encodeURIComponent(v.yt);
+  $('player').hidden = false;
+}
+function closePlayer() { $('player').hidden = true; $('vid').innerHTML = ''; }
+$('pClose').onclick = closePlayer;
+$('player').addEventListener('click', e => { if (e.target.id === 'player') closePlayer(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closePlayer(); });
+
+function renderList() {
+  const q = $('search').value.trim().toLowerCase();
+  const list = videos.filter(v => !q || (v.title + ' ' + (v.place || '')).toLowerCase().includes(q)).sort((a, b) => b.created - a.created);
+  $('count').textContent = `${videos.length}개`;
+  $('list').innerHTML = list.length ? list.map(v => `
+    <li class="item${v.id === activeId ? ' on' : ''}" data-id="${esc(v.id)}">
+      <img src="${thumb(esc(v.yt))}" alt="" loading="lazy">
+      <div><div class="t">${esc(v.title)}</div><div class="m">${esc(v.place || v.lat.toFixed(3) + ', ' + v.lng.toFixed(3))}</div></div>
+      <button class="del" data-del="${esc(v.id)}" title="삭제" aria-label="삭제">×</button>
+    </li>`).join('') : `<li class="empty">${q ? '검색 결과가 없어요.' : '아직 등록된 영상이 없어요. 지도를 클릭해 첫 영상을 등록해 보세요.'}</li>`;
+}
+$('search').oninput = renderList;
+$('list').addEventListener('click', e => {
+  const d = e.target.closest('[data-del]');
+  if (d) {
+    e.stopPropagation();
+    if (d.dataset.confirm) { videos = videos.filter(v => v.id !== d.dataset.del); save(); refresh(); }
+    else { d.dataset.confirm = '1'; d.textContent = '삭제?'; d.style.fontSize = '12px'; setTimeout(() => renderList(), 2500); }
+    return;
+  }
+  const li = e.target.closest('li.item'); if (!li) return;
+  const v = videos.find(x => x.id === li.dataset.id);
+  activeId = v.id; renderList(); map && map.focus(v);
+});
+
+function setPick(lat, lng) {
+  pick = {lat, lng};
+  $('coord').classList.add('set');
+  $('coordText').textContent = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+  map && map.setPick(pick);
+}
+$('form').addEventListener('submit', e => {
+  e.preventDefault();
+  const yt = parseYouTube($('url').value), title = $('title').value.trim();
+  const err = !pick ? '지도를 클릭해 촬영 위치를 먼저 골라주세요.' : !yt ? '유튜브 영상 주소를 확인해 주세요. (watch, youtu.be, shorts 주소 지원)' : !title ? '제목을 입력해 주세요.' : '';
+  $('err').textContent = err; if (err) return;
+  const v = {id: 'v' + Date.now().toString(36), title, place: $('place').value.trim(), lat: pick.lat, lng: pick.lng, yt, created: Date.now()};
+  videos.push(v); save();
+  $('form').reset(); pick = null; $('coord').classList.remove('set'); $('coordText').textContent = '지도를 클릭해 위치를 고르세요';
+  map && map.setPick(null);
+  activeId = v.id; refresh(); map && map.focus(v);
+});
+$('url').addEventListener('blur', () => { if ($('url').value && !parseYouTube($('url').value)) $('err').textContent = '유튜브 주소 형식이 아니에요.'; else $('err').textContent = ''; });
+
+function refresh() { renderList(); map && map.setMarkers(videos); }
+
+// 설정
+$('key').value = ls.get(KEYSTORE) || '';
+$('saveKey').onclick = () => { ls.set(KEYSTORE, $('key').value.trim()); location.reload(); };
+$('clearKey').onclick = () => { ls.del(KEYSTORE); location.reload(); };
+$('reset').onclick = e => { if (e.target.dataset.c) { videos = SAMPLES.slice(); save(); refresh(); map && map.fit(videos); e.target.textContent = '샘플로 초기화'; delete e.target.dataset.c; } else { e.target.dataset.c = 1; e.target.textContent = '한 번 더 누르면 초기화'; } };
+$('export').onclick = () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(videos, null, 2)], {type: 'application/json'}));
+  a.download = 'video-map.json'; a.click();
+};
+$('import').onchange = async e => {
+  try {
+    const arr = JSON.parse(await e.target.files[0].text());
+    const ok = arr.filter(v => v && typeof v.lat === 'number' && typeof v.lng === 'number' && /^[A-Za-z0-9_-]{11}$/.test(v.yt) && v.title);
+    const ids = new Set(videos.map(v => v.id));
+    ok.forEach(v => { if (!ids.has(v.id)) videos.push({id: String(v.id || 'v' + Math.random().toString(36).slice(2)), title: String(v.title), place: String(v.place || ''), lat: v.lat, lng: v.lng, yt: v.yt, created: +v.created || Date.now()}); });
+    save(); refresh(); map && map.fit(videos);
+  } catch (err) { $('err').textContent = 'JSON 파일을 읽지 못했어요.'; }
+  e.target.value = '';
+};
+
+function mapMsg(t) { const el = $('mapMsg'); if (el) { el.textContent = t; el.hidden = !t; } }
+function start(adapter) {
+  mapMsg('');
+  try { map = adapter(); } catch (e) { console.error(e); mapMsg('지도를 그리지 못했어요: ' + e.message); return; }
+  $('mode').textContent = map.name;
+  map.onClick(setPick);
+  refresh();
+}
+renderList();
+
+const key = ls.get(KEYSTORE);
+$('toFree').onclick = () => { ls.del(KEYSTORE); location.reload(); };
+// Leaflet을 여러 CDN에서 차례로 시도 (한 곳이 막혀도 동작)
+const LEAFLET_CDNS = ['https://unpkg.com/leaflet@1.9.4/dist/', 'https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/', 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/'];
+function loadLeaflet(i = 0) {
+  if (window.L && L.map) return start(leafletAdapter);
+  if (i >= LEAFLET_CDNS.length) { $('mode').textContent = '지도를 불러오지 못했어요'; mapMsg('지도 라이브러리를 불러오지 못했어요. 인터넷 연결을 확인하거나, 파일을 Chrome·Edge 같은 일반 브라우저에서 직접 열어 주세요.'); return; }
+  const base = LEAFLET_CDNS[i];
+  const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = base + 'leaflet.css'; document.head.appendChild(css);
+  const s = document.createElement('script');
+  s.src = base + 'leaflet.js';
+  s.onload = () => start(leafletAdapter);
+  s.onerror = () => { css.remove(); s.remove(); loadLeaflet(i + 1); };
+  document.head.appendChild(s);
+}
+if (key) {
+  $('toFree').hidden = false;
+  // 8초 안에 구글맵이 안 뜨면 무료 지도로 전환
+  setTimeout(() => { if (!map) { window.gm_authFailure(); } }, 8000);
+  window.gm_authFailure = () => { $('map').replaceWith(Object.assign(document.createElement('div'), {id: 'map', innerHTML: '<div class="map-msg" id="mapMsg"></div>'})); map = null; loadLeaflet(); setTimeout(() => $('mode').textContent = 'Google 키 오류 · 기본 지도로 전환', 1500); };
+  window.__initGoogle = () => start(googleAdapter);
+  const s = document.createElement('script');
+  s.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(key)}&callback=__initGoogle&language=ko&region=KR&loading=async`;
+  s.async = true;
+  s.onerror = () => loadLeaflet();
+  document.head.appendChild(s);
+} else {
+  loadLeaflet();
+}
+}
+</script>
+</body>
+</html>
