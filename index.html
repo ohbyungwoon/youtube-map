@@ -198,9 +198,8 @@ function googleAdapter() {
 }
 function leafletAdapter() {
   const m = L.map('map').setView([KOREA.lat, KOREA.lng], 7);
-  // CARTO 타일: 파일로 직접 열어도(file://) 차단되지 않음. 실패하면 OSM으로 전환.
-  let tiles = L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {maxZoom: 19, subdomains: 'abcd', attribution: '&copy; OpenStreetMap &copy; CARTO'}).addTo(m), tileErr = 0;
-  tiles.on('tileerror', () => { if (++tileErr === 4) { m.removeLayer(tiles); L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom: 19, attribution: '&copy; OpenStreetMap'}).addTo(m); } });
+  // 키 없이 쓰는 OpenStreetMap 기본 타일
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom: 19, attribution: '&copy; OpenStreetMap'}).addTo(m);
   setTimeout(() => m.invalidateSize(), 0);
   window.addEventListener('resize', () => m.invalidateSize());
   const icon = L.divIcon({className: '', iconSize: [26, 34], iconAnchor: [13, 34], popupAnchor: [0, -30],
