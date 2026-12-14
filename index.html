@@ -93,6 +93,7 @@ details summary{cursor:pointer;font-weight:700}
     </section>
     <section style="flex:1">
       <h2>등록된 영상 <span class="m" id="count"></span></h2>
+      <div class="m" id="sync" style="margin:-4px 0 8px;font-size:12px"></div>
       <input id="search" placeholder="제목·장소 검색">
       <ul id="list"></ul>
     </section>
@@ -130,7 +131,15 @@ details summary{cursor:pointer;font-weight:700}
 
 <script>
 {
+// ---- 공유 DB(Supabase) 설정 ----
+// 두 값을 채우면 등록한 영상이 모든 방문자에게 똑같이 보여요. 비워 두면 예전처럼 이 브라우저에만 저장돼요.
+// SUPABASE_KEY에는 공개용 키(Publishable 키 sb_publishable_… 또는 anon 키)만 넣으세요.
+// secret / service_role 키는 절대 넣으면 안 돼요(넣으면 이 페이지가 사용을 거부해요).
+const SUPABASE_URL = 'https://neecwmpaluadneavbrfh.supabase.co';  // 예: https://abcdefgh.supabase.co
+const SUPABASE_KEY = 'sb_publishable_b6oVKGNu6sxoUhIQ8I1HxQ_N6efRsXM';  // 공개용 Publishable 키
+
 const STORE = 'ytmap.videos.v1', KEYSTORE = 'ytmap.gmapsKey.v2';
+const CACHE = 'ytmap.shared.cache.v1', PENDING = 'ytmap.shared.pending.v1';
 // 예전 버전에서 저장된 키는 지도를 막을 수 있어 지움: 이제 기본은 무료 지도, 구글맵은 설정에서 키를 새로 저장할 때만
 try { localStorage.removeItem('ytmap.gmapsKey') } catch (e) {}
 const KOREA = {lat: 36.4, lng: 127.9};
@@ -164,10 +173,70 @@ function parseYouTube(u) {
   return null;
 }
 
+// ---- 공유 DB 연결 (Supabase REST API를 fetch로 직접 호출) ----
+const db = (() => {
+  const url = SUPABASE_URL.trim().replace(/\/+$/, ''), key = SUPABASE_KEY.trim();
+  if (!url || !key) return null;
+  const isJwt = /^eyJ/.test(key);
+  let role = '';
+  if (isJwt) { try { role = JSON.parse(atob(key.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).role } catch (e) {} }
+  if (/^sb_secret_/.test(key) || role === 'service_role') { console.error('비밀 키(secret/service_role)는 페이지에 넣으면 안 돼요. 공개용 키로 바꿔 주세요.'); return 'secret'; }
+  const headers = {apikey: key, 'Content-Type': 'application/json'};
+  if (isJwt) headers.Authorization = 'Bearer ' + key; // 예전 anon 키만 Bearer로도 보냄 (Publishable 키는 apikey 헤더만)
+  async function req(path, opts = {}) {
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 10000);
+    try {
+      const r = await fetch(`${url}/rest/v1/${path}`, {...opts, headers: {...headers, ...(opts.headers || {})}, signal: ctl.signal});
+      if (!r.ok) throw new Error(`${r.status} ${(await r.text()).slice(0, 300)}`);
+      return r.status === 204 ? null : r.json();
+    } finally { clearTimeout(t); }
+  }
+  const toV = r => ({id: String(r.id), title: r.title, place: r.place || '', lat: r.lat, lng: r.lng, yt: r.yt, created: Date.parse(r.created_at) || Date.now(), shared: true});
+  return {
+    list: async () => (await req('videos?select=id,title,place,lat,lng,yt,created_at&order=created_at.desc&limit=5000')).map(toV),
+    add: async v => toV((await req('videos', {method: 'POST', headers: {Prefer: 'return=representation'},
+      body: JSON.stringify({title: v.title.slice(0, 200), place: (v.place || '').slice(0, 200), lat: v.lat, lng: v.lng, yt: v.yt})}))[0])
+  };
+})();
+const shared = !!db && db !== 'secret';
+const readArr = k => { try { const a = JSON.parse(ls.get(k)); return Array.isArray(a) ? a : null } catch (e) { return null } };
+
 let videos;
-try { videos = JSON.parse(ls.get(STORE)) } catch (e) {}
-if (!Array.isArray(videos)) videos = SAMPLES.slice();
-const save = () => ls.set(STORE, JSON.stringify(videos));
+if (shared) {
+  // 공유 모드: 마지막으로 받아 둔 목록 + 아직 못 올린 영상으로 먼저 그리고, DB에서 최신 목록을 받아 바꿈
+  videos = (readArr(CACHE) || []).concat((readArr(PENDING) || []).map(v => ({...v, pending: true})));
+} else {
+  videos = readArr(STORE) || SAMPLES.slice();
+}
+const save = () => {
+  if (!shared) return ls.set(STORE, JSON.stringify(videos));
+  ls.set(CACHE, JSON.stringify(videos.filter(v => v.shared)));
+  ls.set(PENDING, JSON.stringify(videos.filter(v => v.pending)));
+};
+function setSync(t, bad) { const el = $('sync'); el.textContent = t; el.style.color = bad ? '#c5221f' : ''; }
+let syncing = false, lastSync = 0;
+async function sync(first) {
+  if (!shared || syncing) return;
+  syncing = true; lastSync = Date.now();
+  try {
+    const rows = await db.list();
+    const done = new Set();
+    for (const p of videos.filter(v => v.pending)) {
+      try { rows.unshift(await db.add(p)); done.add(p.id); } catch (e) { console.error('업로드 실패', e); }
+    }
+    const ids = new Set(rows.map(v => v.id));
+    const wasEmpty = !videos.length;
+    // 동기화 도중 새로 등록한 영상도 잃지 않도록 합침
+    videos = rows.concat(videos.filter(v => (v.shared && !ids.has(v.id) && !first) || (v.pending && !done.has(v.id))));
+    save(); refresh();
+    if (wasEmpty && map) map.fit(videos);
+    const left = videos.filter(v => v.pending).length;
+    setSync(left ? `모두와 공유 중 · ${left}개 업로드 대기` : '모두와 공유 중', !!left);
+  } catch (e) {
+    console.error('공유 DB 연결 실패', e);
+    setSync('공유 DB 연결 안 됨 · 새 영상은 이 브라우저에 임시 저장돼요', true);
+  } finally { syncing = false; }
+}
 
 let pick = null, activeId = null, map = null;
 
@@ -277,8 +346,8 @@ function renderList() {
   $('list').innerHTML = list.length ? list.map(v => `
     <li class="item${v.id === activeId ? ' on' : ''}" data-id="${esc(v.id)}">
       <img src="${thumb(esc(v.yt))}" alt="" loading="lazy">
-      <div><div class="t">${esc(v.title)}</div><div class="m">${esc(v.place || v.lat.toFixed(3) + ', ' + v.lng.toFixed(3))}</div></div>
-      <button class="del" data-del="${esc(v.id)}" title="삭제" aria-label="삭제">×</button>
+      <div><div class="t">${esc(v.title)}</div><div class="m">${v.pending ? '<b style="color:#c5221f">업로드 대기</b> · ' : ''}${esc(v.place || v.lat.toFixed(3) + ', ' + v.lng.toFixed(3))}</div></div>
+      ${v.shared ? '' : `<button class="del" data-del="${esc(v.id)}" title="삭제" aria-label="삭제">×</button>`}
     </li>`).join('') : `<li class="empty">${q ? '검색 결과가 없어요.' : '아직 등록된 영상이 없어요. 지도를 클릭해 첫 영상을 등록해 보세요.'}</li>`;
 }
 $('search').oninput = renderList;
@@ -301,12 +370,19 @@ function setPick(lat, lng) {
   $('coordText').textContent = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
   map && map.setPick(pick);
 }
-$('form').addEventListener('submit', e => {
+$('form').addEventListener('submit', async e => {
   e.preventDefault();
   const yt = parseYouTube($('url').value), title = $('title').value.trim();
   const err = !pick ? '지도를 클릭해 촬영 위치를 먼저 골라주세요.' : !yt ? '유튜브 영상 주소를 확인해 주세요. (watch, youtu.be, shorts 주소 지원)' : !title ? '제목을 입력해 주세요.' : '';
   $('err').textContent = err; if (err) return;
-  const v = {id: 'v' + Date.now().toString(36), title, place: $('place').value.trim(), lat: pick.lat, lng: pick.lng, yt, created: Date.now()};
+  let v = {id: 'v' + Date.now().toString(36), title, place: $('place').value.trim(), lat: pick.lat, lng: pick.lng, yt, created: Date.now()};
+  if (shared) {
+    const btn = $('form').querySelector('button[type=submit]');
+    btn.disabled = true; btn.textContent = '등록 중…';
+    try { v = await db.add(v); setSync('모두와 공유 중'); }
+    catch (err) { console.error('공유 저장 실패', err); v.pending = true; setSync('공유 저장 실패 · 이 브라우저에 임시 저장했어요(다음에 접속하면 다시 올려요)', true); }
+    finally { btn.disabled = false; btn.textContent = '지도에 등록'; }
+  }
   videos.push(v); save();
   $('form').reset(); pick = null; $('coord').classList.remove('set'); $('coordText').textContent = '지도를 클릭해 위치를 고르세요';
   map && map.setPick(null);
@@ -315,6 +391,7 @@ $('form').addEventListener('submit', e => {
 $('url').addEventListener('blur', () => { if ($('url').value && !parseYouTube($('url').value)) $('err').textContent = '유튜브 주소 형식이 아니에요.'; else $('err').textContent = ''; });
 
 function refresh() { renderList(); map && map.setMarkers(videos); }
+const exportList = () => videos.map(({shared, pending, ...v}) => v);
 
 // 설정
 $('key').value = ls.get(KEYSTORE) || '';
@@ -323,7 +400,7 @@ $('clearKey').onclick = () => { ls.del(KEYSTORE); location.reload(); };
 $('reset').onclick = e => { if (e.target.dataset.c) { videos = SAMPLES.slice(); save(); refresh(); map && map.fit(videos); e.target.textContent = '샘플로 초기화'; delete e.target.dataset.c; } else { e.target.dataset.c = 1; e.target.textContent = '한 번 더 누르면 초기화'; } };
 $('export').onclick = () => {
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([JSON.stringify(videos, null, 2)], {type: 'application/json'}));
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(exportList(), null, 2)], {type: 'application/json'}));
   a.download = 'video-map.json'; a.click();
 };
 $('import').onchange = async e => {
@@ -331,8 +408,9 @@ $('import').onchange = async e => {
     const arr = JSON.parse(await e.target.files[0].text());
     const ok = arr.filter(v => v && typeof v.lat === 'number' && typeof v.lng === 'number' && /^[A-Za-z0-9_-]{11}$/.test(v.yt) && v.title);
     const ids = new Set(videos.map(v => v.id));
-    ok.forEach(v => { if (!ids.has(v.id)) videos.push({id: String(v.id || 'v' + Math.random().toString(36).slice(2)), title: String(v.title), place: String(v.place || ''), lat: v.lat, lng: v.lng, yt: v.yt, created: +v.created || Date.now()}); });
+    ok.forEach(v => { if (!ids.has(v.id)) videos.push({id: String(v.id || 'v' + Math.random().toString(36).slice(2)), title: String(v.title), place: String(v.place || ''), lat: v.lat, lng: v.lng, yt: v.yt, created: +v.created || Date.now(), ...(shared ? {pending: true} : {})}); });
     save(); refresh(); map && map.fit(videos);
+    if (shared) sync(); // 가져온 영상을 공유 DB에 올림
   } catch (err) { $('err').textContent = 'JSON 파일을 읽지 못했어요.'; }
   e.target.value = '';
 };
@@ -346,6 +424,15 @@ function start(adapter) {
   refresh();
 }
 renderList();
+if (shared) {
+  $('reset').hidden = true; // 공유 지도는 초기화하지 않음 (지우기는 Supabase 화면에서)
+  setSync('공유 DB 연결 중…');
+  sync(true);
+  // 다른 탭에 갔다가 돌아오면 1분마다 한 번씩 새 영상을 받아 옴
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - lastSync > 60000) sync(); });
+} else {
+  setSync(db === 'secret' ? '비밀 키가 들어 있어 공유를 껐어요 · 이 브라우저에만 저장' : '이 브라우저에만 저장', db === 'secret');
+}
 
 const key = ls.get(KEYSTORE);
 $('toFree').onclick = () => { ls.del(KEYSTORE); location.reload(); };
