@@ -61,6 +61,10 @@ details summary{cursor:pointer;font-weight:700}
 .pin-pop img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:6px;display:block;margin-bottom:6px}
 .pin-pop b{display:block}
 .pin-pop span{color:var(--red);font-size:12px;font-weight:600}
+#hover-thumb{position:fixed;z-index:1500;width:220px;pointer-events:none;background:var(--bg);border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.3);overflow:hidden;font-size:13px;line-height:1.35}
+#hover-thumb[hidden]{display:none}
+#hover-thumb img{width:100%;aspect-ratio:16/9;object-fit:cover;display:block;background:var(--line)}
+#hover-thumb b{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;padding:7px 9px}
 @media(max-width:760px){main{grid-template-columns:1fr;grid-template-rows:50vh auto}#map{order:-1;height:50vh;min-height:300px}aside{border-right:0;overflow:visible}body{display:block}html,body{height:auto}}
 </style>
 </head>
@@ -167,6 +171,26 @@ const save = () => ls.set(STORE, JSON.stringify(videos));
 
 let pick = null, activeId = null, map = null;
 
+// ---- 마커 마우스오버 썸네일 미리보기 (두 지도 모드 공용) ----
+const hoverEl = document.createElement('div');
+hoverEl.id = 'hover-thumb'; hoverEl.hidden = true;
+document.body.appendChild(hoverEl);
+let mouseX = 0, mouseY = 0, hoverOn = false;
+function placeHover() {
+  const w = hoverEl.offsetWidth, h = hoverEl.offsetHeight;
+  let x = mouseX + 16, y = mouseY - h - 12;
+  if (x + w > innerWidth - 8) x = mouseX - w - 16;
+  if (y < 8) y = mouseY + 20;
+  hoverEl.style.left = Math.max(8, x) + 'px'; hoverEl.style.top = y + 'px';
+}
+document.addEventListener('mousemove', e => { mouseX = e.clientX; mouseY = e.clientY; if (hoverOn) placeHover(); }, true);
+function showHover(v) {
+  hoverEl.innerHTML = `<img src="${thumb(esc(v.yt))}" alt=""><b>${esc(v.title)}</b>`;
+  hoverEl.hidden = false; hoverOn = true; placeHover();
+}
+function hideHover() { hoverEl.hidden = true; hoverOn = false; }
+const hoverCapable = matchMedia('(hover: hover)').matches;
+
 // ---- 지도 어댑터: Google Maps 또는 Leaflet(OSM) ----
 function popupHTML(v) {
   return `<div class="pin-pop" data-open="${esc(v.id)}"><img src="${thumb(esc(v.yt))}" alt=""><b>${esc(v.title)}</b><span>▶ 영상 보기</span></div>`;
@@ -181,10 +205,12 @@ function googleAdapter() {
     name: 'Google 지도',
     onClick(cb) { m.addListener('click', e => cb(e.latLng.lat(), e.latLng.lng())) },
     setMarkers(list) {
+      hideHover();
       markers.forEach(x => x.setMap(null));
       markers = list.map(v => {
-        const mk = new g.Marker({position: {lat: v.lat, lng: v.lng}, map: m, title: v.title, icon: redPin});
-        mk.addListener('click', () => { info.setContent(popupHTML(v)); info.open({map: m, anchor: mk}); });
+        const mk = new g.Marker({position: {lat: v.lat, lng: v.lng}, map: m, icon: redPin});
+        mk.addListener('click', () => { hideHover(); info.setContent(popupHTML(v)); info.open({map: m, anchor: mk}); });
+        if (hoverCapable) { mk.addListener('mouseover', () => showHover(v)); mk.addListener('mouseout', hideHover); }
         mk._id = v.id; return mk;
       });
     },
@@ -209,8 +235,14 @@ function leafletAdapter() {
     name: '기본 지도 (OpenStreetMap)',
     onClick(cb) { m.on('click', e => cb(e.latlng.lat, e.latlng.lng)) },
     setMarkers(list) {
+      hideHover();
       layer.clearLayers(); byId = {};
-      list.forEach(v => { byId[v.id] = L.marker([v.lat, v.lng], {icon, title: v.title}).bindPopup(popupHTML(v)).addTo(layer); });
+      list.forEach(v => {
+        const mk = L.marker([v.lat, v.lng], {icon, alt: v.title}).bindPopup(popupHTML(v)).addTo(layer);
+        if (hoverCapable) mk.on('mouseover', () => showHover(v)).on('mouseout', hideHover);
+        mk.on('click', hideHover);
+        byId[v.id] = mk;
+      });
     },
     focus(v) { m.setView([v.lat, v.lng], Math.max(m.getZoom(), 13)); byId[v.id] && byId[v.id].openPopup(); },
     setPick(p) {
