@@ -286,7 +286,9 @@ function googleAdapter() {
     focus(v) { m.panTo({lat: v.lat, lng: v.lng}); if (m.getZoom() < 12) m.setZoom(13); const mk = markers.find(x => x._id === v.id); if (mk) { info.setContent(popupHTML(v)); info.open({map: m, anchor: mk}); } },
     setPick(p) {
       if (pickMarker) pickMarker.setMap(null);
-      pickMarker = p ? new g.Marker({position: p, map: m, icon: {path: g.SymbolPath.CIRCLE, scale: 8, fillColor: '#1a73e8', fillOpacity: 1, strokeColor: '#fff', strokeWeight: 3}}) : null;
+      pickMarker = p ? new g.Marker({position: p, map: m, title: '다시 클릭하면 선택 취소', icon: {path: g.SymbolPath.CIRCLE, scale: 8, fillColor: '#1a73e8', fillOpacity: 1, strokeColor: '#fff', strokeWeight: 3}}) : null;
+      // 방금 찍은 위치를 다시 클릭하면 선택 취소
+      if (pickMarker) pickMarker.addListener('click', clearPick);
     },
     fit(list) { if (!list.length) return; const b = new g.LatLngBounds(); list.forEach(v => b.extend({lat: v.lat, lng: v.lng})); m.fitBounds(b, 60); }
   };
@@ -316,7 +318,9 @@ function leafletAdapter() {
     focus(v) { m.setView([v.lat, v.lng], Math.max(m.getZoom(), 13)); byId[v.id] && byId[v.id].openPopup(); },
     setPick(p) {
       if (pickMarker) { m.removeLayer(pickMarker); pickMarker = null; }
-      if (p) pickMarker = L.circleMarker([p.lat, p.lng], {radius: 9, color: '#fff', weight: 3, fillColor: '#1a73e8', fillOpacity: 1}).addTo(m);
+      // bubblingMouseEvents:false → 지도 클릭으로 번지지 않게 해서, 다시 클릭하면 선택 취소만 되도록
+      if (p) pickMarker = L.circleMarker([p.lat, p.lng], {radius: 9, color: '#fff', weight: 3, fillColor: '#1a73e8', fillOpacity: 1, bubblingMouseEvents: false})
+        .bindTooltip('다시 클릭하면 선택 취소', {direction: 'top', offset: [0, -8]}).on('click', clearPick).addTo(m);
     },
     fit(list) { if (list.length) m.fitBounds(list.map(v => [v.lat, v.lng]), {padding: [40, 40]}); }
   };
@@ -370,6 +374,10 @@ function setPick(lat, lng) {
   $('coordText').textContent = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
   map && map.setPick(pick);
 }
+function clearPick() {
+  pick = null; $('coord').classList.remove('set'); $('coordText').textContent = '지도를 클릭해 위치를 고르세요';
+  map && map.setPick(null);
+}
 $('form').addEventListener('submit', async e => {
   e.preventDefault();
   const yt = parseYouTube($('url').value), title = $('title').value.trim();
@@ -384,8 +392,7 @@ $('form').addEventListener('submit', async e => {
     finally { btn.disabled = false; btn.textContent = '지도에 등록'; }
   }
   videos.push(v); save();
-  $('form').reset(); pick = null; $('coord').classList.remove('set'); $('coordText').textContent = '지도를 클릭해 위치를 고르세요';
-  map && map.setPick(null);
+  $('form').reset(); clearPick();
   activeId = v.id; refresh(); map && map.focus(v);
 });
 $('url').addEventListener('blur', () => { if ($('url').value && !parseYouTube($('url').value)) $('err').textContent = '유튜브 주소 형식이 아니에요.'; else $('err').textContent = ''; });
